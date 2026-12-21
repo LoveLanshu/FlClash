@@ -123,6 +123,88 @@ void main() {
     );
   });
 
+  group('Windows manual proxy bypass CIDRs', () {
+    List<String> expand(List<String> entries) =>
+        systemProxyBypassDomains(entries, isWindows: true, usePac: false);
+
+    test('expands Tailscale IPv4 without changing the saved list', () {
+      const entries = ['localhost', '100.64.0.0/10', '*.lan'];
+      expect(expand(entries), [
+        'localhost',
+        for (var octet = 64; octet < 128; octet++) '100.$octet.*',
+        '*.lan',
+      ]);
+      expect(entries, ['localhost', '100.64.0.0/10', '*.lan']);
+    });
+
+    test('masks host bits and covers whole-octet and partial prefixes', () {
+      expect(
+        expand(['10.2.3.4/8', '192.168.3.9/16', '192.168.1.9/24']),
+        ['10.*', '192.168.*', '192.168.1.*'],
+      );
+      expect(expand(['172.22.1.2/12']), [
+        for (var octet = 16; octet < 32; octet++) '172.$octet.*',
+      ]);
+      expect(expand(['192.168.1.9/23']), ['192.168.0.*', '192.168.1.*']);
+      expect(expand(['192.168.1.99/25']), [
+        for (var octet = 0; octet < 128; octet++) '192.168.1.$octet',
+      ]);
+      expect(expand(['192.168.1.15/31']), ['192.168.1.14', '192.168.1.15']);
+      expect(expand(['192.168.1.16/32']), ['192.168.1.16']);
+    });
+
+    test('keeps literal addresses and existing bypass entries', () {
+      const entries = [
+        '<local>',
+        'localhost',
+        '127.*',
+        '*.example.test',
+        '192.168.1.5',
+        'fe80::1',
+        'example.test/',
+      ];
+      expect(expand(entries), entries);
+      expect(expand(['100.64.0.0/32', 'fd00::1/128']), [
+        '100.64.0.0',
+        'fd00::1',
+      ]);
+    });
+
+    test('rejects invalid and unsupported CIDRs before applying', () {
+      for (final entry in [
+        '0.0.0.0/0',
+        '10.0.0.0/33',
+        '10.0.256.0/24',
+        '10.0.0.0/not-a-prefix',
+        'fd7a:115c:a1e0::/48',
+        'fd00::1/129',
+      ]) {
+        expect(
+          () => expand(['localhost', entry]),
+          throwsA(
+            isA<FormatException>().having(
+              (error) => error.message,
+              'message',
+              contains(entry),
+            ),
+          ),
+        );
+      }
+    });
+
+    test('leaves PAC and other platforms unchanged', () {
+      const entries = ['100.64.0.0/10', 'fd00::/8'];
+      expect(
+        systemProxyBypassDomains(entries, isWindows: true, usePac: true),
+        same(entries),
+      );
+      expect(
+        systemProxyBypassDomains(entries, isWindows: false, usePac: false),
+        same(entries),
+      );
+    });
+  });
+
   group('runProxyCommands', () {
     ProxyCommand command(
       String program, [

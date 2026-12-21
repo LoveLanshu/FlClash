@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:fl_clash/common/app_localizations.dart';
+import 'package:fl_clash/common/cidr.dart';
 import 'package:fl_clash/common/constant.dart';
 import 'package:fl_clash/common/dialog.dart';
 import 'package:fl_clash/common/print.dart';
@@ -42,9 +43,19 @@ class _NativeSystemProxy implements SystemProxy {
     List<String> bypassDomain,
     String? pacScript,
   ) async {
+    final List<String> effectiveBypass;
+    try {
+      effectiveBypass = systemProxyBypassDomains(
+        bypassDomain,
+        isWindows: Platform.isWindows,
+        usePac: pacScript != null,
+      );
+    } on FormatException catch (error) {
+      return SystemProxyFailure(error.message);
+    }
     final applied = await native.startSystemProxy(
       port: port,
-      bypassDomain: bypassDomain,
+      bypassDomain: effectiveBypass,
       pacScript: pacScript,
     );
     return applied ? null : _failed;
@@ -53,6 +64,64 @@ class _NativeSystemProxy implements SystemProxy {
   @override
   Future<SystemProxyFailure?> stop() async {
     return await native.stopSystemProxy() ? null : _failed;
+  }
+}
+
+@visibleForTesting
+List<String> systemProxyBypassDomains(
+  List<String> bypassDomain, {
+  required bool isWindows,
+  required bool usePac,
+}) {
+  if (!isWindows || usePac) {
+    return bypassDomain;
+  }
+  return [for (final entry in bypassDomain) ..._expandWindowsBypass(entry)];
+}
+
+Iterable<String> _expandWindowsBypass(String entry) sync* {
+  final value = entry.trim();
+  final slash = value.indexOf('/');
+  if (slash < 0 || slash == value.length - 1) {
+    yield entry;
+    return;
+  }
+  final address = value.substring(0, slash);
+  if (!isCidr(value)) {
+    if (RegExp(r'^[0-9.]+$').hasMatch(address) ||
+        address.contains('::') ||
+        address.split(':').length > 2) {
+      throw FormatException('Invalid proxy bypass CIDR: $value');
+    }
+    yield entry;
+    return;
+  }
+  final prefix = int.parse(value.substring(slash + 1));
+  final ip = InternetAddress(address);
+  if (ip.type == InternetAddressType.IPv6) {
+    if (prefix != 128) {
+      throw FormatException('Unsupported IPv6 proxy bypass CIDR: $value');
+    }
+    yield ip.address;
+    return;
+  }
+  // A bare '*' also bypasses hostnames outside the IPv4 address space.
+  if (prefix == 0) {
+    throw FormatException('Unsupported proxy bypass CIDR: $value');
+  }
+
+  final octets = ip.rawAddress;
+  final fixed = prefix ~/ 8;
+  final remaining = prefix % 8;
+  if (remaining == 0) {
+    yield fixed == 4 ? ip.address : '${octets.take(fixed).join('.')}.*';
+    return;
+  }
+  final count = 1 << (8 - remaining);
+  final start = octets[fixed] & ~(count - 1);
+  for (var index = start; index < start + count; index++) {
+    final host = [...octets.take(fixed), index].join('.');
+    yield fixed == 3 ? host : '$host.*';
   }
 }
 
