@@ -67,7 +67,8 @@ class _NativeSystemProxy implements SystemProxy {
   }
 }
 
-@visibleForTesting
+/// Converts CIDRs to literal addresses and wildcard rules for Windows manual
+/// proxy settings, without changing the saved bypass list.
 List<String> systemProxyBypassDomains(
   List<String> bypassDomain, {
   required bool isWindows,

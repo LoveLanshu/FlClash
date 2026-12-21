@@ -138,10 +138,11 @@ void main() {
     });
 
     test('masks host bits and covers whole-octet and partial prefixes', () {
-      expect(
-        expand(['10.2.3.4/8', '192.168.3.9/16', '192.168.1.9/24']),
-        ['10.*', '192.168.*', '192.168.1.*'],
-      );
+      expect(expand(['10.2.3.4/8', '192.168.3.9/16', '192.168.1.9/24']), [
+        '10.*',
+        '192.168.*',
+        '192.168.1.*',
+      ]);
       expect(expand(['172.22.1.2/12']), [
         for (var octet = 16; octet < 32; octet++) '172.$octet.*',
       ]);
